@@ -88,6 +88,7 @@ typedef enum {
 typedef struct {
     uint8_t data_len;
     uint8_t *data;
+    uint8_t origin; //DB_ESPNOW_ORIGIN_* for data received from ESP-NOW, ignored for outbound send queue items
     db_espnow_queue_event_type_t packet_type;   // only relevant when reading queue that sends via ESP-NOW
 } __attribute__((__packed__)) db_espnow_queue_event_t;
 

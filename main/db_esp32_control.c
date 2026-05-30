@@ -209,6 +209,7 @@ void db_send_to_all_espnow(uint8_t data[], const uint16_t *data_length) {
     memcpy(evt.data, data, *data_length);
     evt.data_len = *data_length;
     evt.packet_type = DB_ESP_NOW_PACKET_TYPE_DATA;
+    evt.origin = (DB_PARAM_RADIO_MODE == DB_WIFI_MODE_ESPNOW_GND) ? DB_ESPNOW_ORIGIN_GND : DB_ESPNOW_ORIGIN_AIR;
     if (xQueueSend(db_espnow_send_queue, &evt, ESPNOW_MAXDELAY) != pdTRUE) {
         ESP_LOGW(TAG, "Send to db_espnow_send_queue queue fail");
         free(evt.data);
@@ -519,7 +520,11 @@ _Noreturn void control_module_esp_now() {
             if (DB_PARAM_SERIAL_PROTO == DB_SERIAL_PROTOCOL_MAVLINK) {
                 // Parse, so we can listen in and react to certain messages - function will send parsed messages to serial link.
                 // We can not write to serial first since we might inject packets and do not know when to do so to not "destroy" an existing packet
-                db_parse_mavlink_from_radio(NULL, NULL, db_espnow_uart_evt.data, db_espnow_uart_evt.data_len);
+                if (DB_PARAM_RADIO_MODE == DB_WIFI_MODE_ESPNOW_AIR && db_espnow_uart_evt.origin == DB_ESPNOW_ORIGIN_AIR) {
+                    db_parse_mavlink_named_value_float_from_radio(NULL, NULL, db_espnow_uart_evt.data,db_espnow_uart_evt.data_len);
+                } else {
+                    db_parse_mavlink_from_radio(NULL, NULL, db_espnow_uart_evt.data, db_espnow_uart_evt.data_len);
+                }
             } else {
                 // no parsing with any other protocol - transparent here - just pass through
                 write_to_serial(db_espnow_uart_evt.data, db_espnow_uart_evt.data_len);

@@ -260,50 +260,70 @@ void db_route_mavlink_response(uint8_t *buffer, uint16_t length, enum DB_MAVLINK
  * @param buffer Buffer containing the raw bytes to be parsed
  * @param bytes_read Number of bytes in the buffer
  * @param origin Origin of the data - serial link or radio link
+ * @param named_value_float_only If true, only MAVLINK msg id 251 is forwarded to serial
  */
-void db_parse_mavlink_from_radio(int *tcp_clients, udp_conn_list_t *udp_conns, uint8_t *buffer, int bytes_read) {
+void db_parse_mavlink_from_radio_internal(int *tcp_clients, udp_conn_list_t *udp_conns, uint8_t *buffer, int bytes_read, bool named_value_float_only) {
     static uint8_t mav_parser_rx_buf[296];  // at least 280 bytes which is the max len for a MAVLink v2 packet
+    const uint32_t named_value_float_msg_id = 251U;
 
     // Parse each byte received
     for (int i = 0; i < bytes_read; ++i) {
         fmav_result_t result = {0};
         if (fmav_parse_and_check_to_frame_buf(&result, mav_parser_rx_buf, &fmav_status_radio, buffer[i])) {
-            // Parser detected a full message, write to serial
-            write_to_serial(mav_parser_rx_buf, result.frame_len);
-            // Decode message and react to it if it was for us
-            fmav_frame_buf_to_msg(&msg, &result, mav_parser_rx_buf);
-            if (result.res == FASTMAVLINK_PARSE_RESULT_OK) {
-                db_status_led_mark_radio_rx();
-                if (fmav_msg_is_for_me(db_get_mav_sys_id(), db_get_mav_comp_id(), &msg)) {
-                    handle_mavlink_message(&msg, tcp_clients, udp_conns, &fmav_status_radio, DB_MAVLINK_DATA_ORIGIN_RADIO);
-                } else {
-                    // message was not for us so ignore it
-                }
-            } else {
-                switch (result.res) {
-                    case FASTMAVLINK_PARSE_RESULT_MSGID_UNKNOWN:
-                        ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_MSGID_UNKNOWN msgID: %lu", result.msgid);
-                        break;
-                    case FASTMAVLINK_PARSE_RESULT_LENGTH_ERROR:
-                        ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_LENGTH_ERROR msgID: %lu", result.msgid);
-                        break;
-                    case FASTMAVLINK_PARSE_RESULT_CRC_ERROR:
-                        ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_CRC_ERROR msgID: %lu", result.msgid);
-                        break;
-                    case FASTMAVLINK_PARSE_RESULT_SIGNATURE_ERROR:
-                        ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_SIGNATURE_ERROR msgID: %lu", result.msgid);
-                        break;
-                    default:
-                        ESP_LOGW(TAG, "fastmavlink parser had an error parsing the message: %i", result.res);
-                        break;
-                }
-
+            const bool forward_to_serial = !named_value_float_only || (result.res == FASTMAVLINK_PARSE_RESULT_OK && result.msgid == named_value_float_msg_id);
+            if (forward_to_serial) {
+                // Parser detected a full message, write to serial
+                write_to_serial(mav_parser_rx_buf, result.frame_len);
             }
+
+            if (forward_to_serial) {
+                // Decode message and react to it if it was for us
+                fmav_frame_buf_to_msg(&msg, &result, mav_parser_rx_buf);
+                if (result.res == FASTMAVLINK_PARSE_RESULT_OK) {
+                    db_status_led_mark_radio_rx();
+                    if (fmav_msg_is_for_me(db_get_mav_sys_id(), db_get_mav_comp_id(), &msg)) {
+                        handle_mavlink_message(&msg, tcp_clients, udp_conns, &fmav_status_radio, DB_MAVLINK_DATA_ORIGIN_RADIO);
+                    } else {
+                        // message was not for us so ignore it
+                    }
+                } else {
+                    switch (result.res) {
+                        case FASTMAVLINK_PARSE_RESULT_MSGID_UNKNOWN:
+                            ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_MSGID_UNKNOWN msgID: %lu", result.msgid);
+                            break;
+                        case FASTMAVLINK_PARSE_RESULT_LENGTH_ERROR:
+                            ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_LENGTH_ERROR msgID: %lu", result.msgid);
+                            break;
+                        case FASTMAVLINK_PARSE_RESULT_CRC_ERROR:
+                            ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_CRC_ERROR msgID: %lu", result.msgid);
+                            break;
+                        case FASTMAVLINK_PARSE_RESULT_SIGNATURE_ERROR:
+                            ESP_LOGW(TAG, "fastmavlink parser had an error FASTMAVLINK_PARSE_RESULT_SIGNATURE_ERROR msgID: %lu", result.msgid);
+                            break;
+                        default:
+                            ESP_LOGW(TAG, "fastmavlink parser had an error parsing the message: %i", result.res);
+                            break;
+                    }
+
+                }
+            }
+            else {
+                // silently skip
+            }
+            
         } else {
             // do nothing since parser did not detect a message
         }
     }
     // done parsing all received data via radio link
+}
+
+void db_parse_mavlink_from_radio(int *tcp_clients, udp_conn_list_t *udp_conns, uint8_t *buffer, int bytes_read) {
+    db_parse_mavlink_from_radio_internal(tcp_clients, udp_conns, buffer, bytes_read, false);
+}
+
+void db_parse_mavlink_named_value_float_from_radio(int *tcp_clients, udp_conn_list_t *udp_conns, uint8_t *buffer, int bytes_read) {
+    db_parse_mavlink_from_radio_internal(tcp_clients, udp_conns, buffer, bytes_read, true);
 }
 
 /**

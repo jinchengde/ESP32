@@ -335,6 +335,7 @@ void db_espnow_process_rcv_data(uint8_t *data, uint16_t data_len, uint8_t *src_a
             db_espnow_queue_event_t db_uart_evt;
             db_uart_evt.data_len = db_decrypted_data[0];    // should be equal to len_payload-1 if everything worked out
             db_uart_evt.data = malloc(db_uart_evt.data_len);
+            db_uart_evt.origin = db_esp_now_packet->db_esp_now_packet_header.origin;
             // For some reason it seems we cannot directly decrypt to db_espnow_uart_event_t -> Queues get set to NULL
             memcpy(db_uart_evt.data, &db_decrypted_data[1], db_uart_evt.data_len);
             if (xQueueSend(db_uart_write_queue, &db_uart_evt, ESPNOW_MAXDELAY) != pdTRUE) {
@@ -434,7 +435,7 @@ static void db_espnow_receive_callback(const esp_now_recv_info_t *recv_info, con
     if (data[0] == DB_ESPNOW_ORIGIN_GND && DB_PARAM_RADIO_MODE == DB_WIFI_MODE_ESPNOW_GND) {
         // Ignoring packet - Came from another GND station
         return;
-    } else {
+    } else if (DB_PARAM_RADIO_MODE == DB_WIFI_MODE_ESPNOW_GND) {
         // we are GND and packet is for us from AIR
 #if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C2) || defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32C6)
         db_esp_now_clients_list->gnd_noise_floor = (int8_t ) recv_info->rx_ctrl->noise_floor;
@@ -442,11 +443,8 @@ static void db_espnow_receive_callback(const esp_now_recv_info_t *recv_info, con
 #endif
     }
 
-    if (data[0] == DB_ESPNOW_ORIGIN_AIR && DB_PARAM_RADIO_MODE == DB_WIFI_MODE_ESPNOW_AIR) {
-        // Ignoring packet - Came from another AIR station
-        return;
-    } else {
-        // we are AIR a packet is for us from GND - we only expect one GND station to be talking to us
+    if (DB_PARAM_RADIO_MODE == DB_WIFI_MODE_ESPNOW_AIR && data[0] == DB_ESPNOW_ORIGIN_GND) {
+        // we are AIR a packet is from GND
         db_esp_signal_quality.air_rssi = recv_info->rx_ctrl->rssi;
 #if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C2) || defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32C6)
         db_esp_signal_quality.air_noise_floor = recv_info->rx_ctrl->noise_floor;
@@ -610,6 +608,7 @@ bool db_espnow_schedule_internal_telemetry_packet() {
     memcpy(evt.data, db_esp_now_clients_list, payload_size);
     evt.data_len = payload_size;
     evt.packet_type = DB_ESP_NOW_PACKET_TYPE_INTERNAL_TELEMETRY;
+    evt.origin = DB_ESPNOW_ORIGIN_GND;
     if (xQueueSend(db_espnow_send_queue, &evt, ESPNOW_MAXDELAY) != pdTRUE) {
         ESP_LOGW(TAG, "Send to db_espnow_send_queue queue fail");
         free(evt.data);
